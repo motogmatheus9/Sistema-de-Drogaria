@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for
+from flask import Flask, render_template, request, redirect, url_for, flash
 import mysql.connector
 
 import os
@@ -7,6 +7,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 app = Flask(__name__)
+# Necessária para usar flash(). Defina SECRET_KEY no seu arquivo .env
+app.secret_key = os.getenv('SECRET_KEY', 'troque-esta-chave-em-producao')
+
 
 def get_db_connection():
     return mysql.connector.connect(
@@ -15,6 +18,7 @@ def get_db_connection():
         password=os.getenv('DB_PASSWORD'),
         database=os.getenv('DB_NAME')
     )
+
 
 @app.route("/")
 def home():
@@ -38,6 +42,7 @@ def home():
         conn.close()
     except Exception as e:
         print(f"Erro no banco: {e}")
+        flash("Não foi possível carregar os dados do dashboard.", "erro")
         total_medicamentos, total_clientes, vendas_hoje, total_estoque = 0, 0, 0.0, 0
 
     return render_template(
@@ -47,6 +52,7 @@ def home():
         vendas_hoje=vendas_hoje,
         total_estoque=total_estoque
     )
+
 
 @app.route("/clientes")
 def listar_clientes():
@@ -59,16 +65,22 @@ def listar_clientes():
         conn.close()
     except Exception as e:
         print(f"Erro ao buscar clientes: {e}")
+        flash("Erro ao buscar clientes.", "erro")
         clientes = []
 
     return render_template("clientes.html", clientes=clientes, cliente_edit=None)
 
+
 @app.route("/clientes/cadastrar", methods=["POST"])
 def cadastrar_cliente():
-    nome = request.form.get("nome")
-    cpf = request.form.get("cpf")
-    telefone = request.form.get("telefone")
-    email = request.form.get("email")
+    nome = request.form.get("nome", "").strip()
+    cpf = request.form.get("cpf", "").strip()
+    telefone = request.form.get("telefone", "").strip()
+    email = request.form.get("email", "").strip()
+
+    if not nome:
+        flash("O nome do cliente é obrigatório.", "erro")
+        return redirect(url_for("listar_clientes"))
 
     try:
         conn = get_db_connection()
@@ -78,10 +90,13 @@ def cadastrar_cliente():
         conn.commit()
         cursor.close()
         conn.close()
+        flash("Cliente cadastrado com sucesso!", "sucesso")
     except Exception as e:
         print(f"Erro ao cadastrar cliente: {e}")
+        flash("Erro ao cadastrar cliente. Verifique se o CPF já existe.", "erro")
 
     return redirect(url_for("listar_clientes"))
+
 
 @app.route("/clientes/editar/<int:id_cliente>")
 def editar_cliente(id_cliente):
@@ -98,16 +113,26 @@ def editar_cliente(id_cliente):
         conn.close()
     except Exception as e:
         print(f"Erro ao carregar cliente: {e}")
+        flash("Erro ao carregar cliente.", "erro")
         clientes, cliente_edit = [], None
+
+    if cliente_edit is None:
+        flash("Cliente não encontrado.", "erro")
+        return redirect(url_for("listar_clientes"))
 
     return render_template("clientes.html", clientes=clientes, cliente_edit=cliente_edit)
 
+
 @app.route("/clientes/atualizar/<int:id_cliente>", methods=["POST"])
 def atualizar_cliente(id_cliente):
-    nome = request.form.get("nome")
-    cpf = request.form.get("cpf")
-    telefone = request.form.get("telefone")
-    email = request.form.get("email")
+    nome = request.form.get("nome", "").strip()
+    cpf = request.form.get("cpf", "").strip()
+    telefone = request.form.get("telefone", "").strip()
+    email = request.form.get("email", "").strip()
+
+    if not nome:
+        flash("O nome do cliente é obrigatório.", "erro")
+        return redirect(url_for("editar_cliente", id_cliente=id_cliente))
 
     try:
         conn = get_db_connection()
@@ -117,10 +142,31 @@ def atualizar_cliente(id_cliente):
         conn.commit()
         cursor.close()
         conn.close()
+        flash("Cliente atualizado com sucesso!", "sucesso")
     except Exception as e:
         print(f"Erro ao atualizar cliente: {e}")
+        flash("Erro ao atualizar cliente.", "erro")
 
     return redirect(url_for("listar_clientes"))
+
+
+@app.route("/clientes/excluir/<int:id_cliente>", methods=["POST"])
+def excluir_cliente(id_cliente):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM clientes WHERE id_cliente = %s", (id_cliente,))
+        conn.commit()
+        cursor.close()
+        conn.close()
+        flash("Cliente excluído com sucesso!", "sucesso")
+    except Exception as e:
+        # Falha comum: cliente já tem vendas ligadas a ele (chave estrangeira)
+        print(f"Erro ao excluir cliente: {e}")
+        flash("Não foi possível excluir. O cliente pode ter vendas registradas.", "erro")
+
+    return redirect(url_for("listar_clientes"))
+
 
 if __name__ == "__main__":
     app.run(debug=True)
